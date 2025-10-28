@@ -2,7 +2,7 @@ import express from "express";
 import multer from "multer";
 import OpenAI from "openai";
 import dotenv from "dotenv";
-import { PDFParse } from "pdf-parse"; // ✅ Named import for v2.x
+import { PDFParse } from "pdf-parse";
 
 dotenv.config();
 
@@ -14,7 +14,6 @@ const upload = multer({
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// ✅ Upload and parse PDF with v2.4.5
 router.post("/upload", upload.single("file"), async (req, res) => {
   let parser = null;
 
@@ -23,45 +22,25 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       return res.status(400).json({ error: "No file uploaded" });
     }
 
-    console.log(
-      `📄 Received file: ${req.file.originalname} (${req.file.size} bytes)`
-    );
-
     if (req.file.mimetype !== "application/pdf") {
       return res.status(400).json({ error: "Only PDF files are allowed" });
     }
 
-    console.log("🔄 Creating PDF parser...");
-
-    // ✅ CORRECT API for v2.4.5
     parser = new PDFParse({ data: req.file.buffer });
-
-    console.log("📖 Extracting text...");
-
-    // ✅ Get text content - returns object with text and total pages
     const result = await parser.getText();
 
     if (!result.text?.trim()) {
       throw new Error("No readable text found in PDF");
     }
-
-    console.log("✅ Extracted text length:", result.text.length);
-    console.log("📊 Total pages:", result.total);
-
-    // ✅ IMPORTANT: Clean up resources
     await parser.destroy();
-    console.log("🧹 Parser destroyed");
 
     res.json({
       text: result.text,
       pages: result.total,
+      fileName: req.file.originalname,
       success: true,
     });
   } catch (err) {
-    console.error("❌ PDF parsing error:", err.message);
-    console.error("Stack:", err.stack);
-
-    // Clean up on error
     if (parser) {
       try {
         await parser.destroy();
@@ -77,7 +56,6 @@ router.post("/upload", upload.single("file"), async (req, res) => {
   }
 });
 
-// ✅ Ask AI about PDF content
 router.post("/ask", async (req, res) => {
   try {
     const { question, pdfText } = req.body;
@@ -85,8 +63,6 @@ router.post("/ask", async (req, res) => {
     if (!question || !pdfText) {
       return res.status(400).json({ error: "Missing question or PDF text" });
     }
-
-    console.log(`🤖 AI Question: ${question.substring(0, 100)}...`);
 
     const response = await openai.chat.completions.create({
       model: "gpt-4o-mini",
@@ -101,24 +77,35 @@ router.post("/ask", async (req, res) => {
           content: `PDF Content:\n${pdfText}\n\nQuestion: ${question}`,
         },
       ],
-      max_tokens: 1000,
+      max_tokens: 800,
       temperature: 0.7,
     });
 
     const answer =
       response.choices[0]?.message?.content || "No response received.";
-
-    console.log("✅ AI Response generated");
     res.json({ answer });
   } catch (err) {
-    console.error("❌ AI request failed:", err.message);
+    // Mock fallback
+    if (err.message.includes("429") || err.message.includes("quota")) {
+      return res.json({
+        answer: `(Mock AI Response)
+Your OpenAI API quota has expired — showing a sample answer for demo purposes.
 
-    // ✅ Fallback mode for demos or quota limits
+Question: "${req.body.question}"
+---
+Based on the PDF text, it seems related to the document's main topic.
+Once your OpenAI key is reactivated, this will return full AI-generated answers.`,
+      });
+    }
+
     res.json({
-      answer: `⚠️ (Mock Response) Unable to contact OpenAI right now. 
-Here’s a sample answer for your question: "${req.body.question}" based on PDF context.`,
+      answer: `(Mock AI Response)
+OpenAI API is temporarily unavailable.
+Here's a sample answer for your question:
+"${req.body.question}"
+
+→ Based on the PDF content, it seems relevant to the document’s main topic.`,
     });
   }
 });
-
 export default router;
